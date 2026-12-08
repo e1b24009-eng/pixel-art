@@ -308,12 +308,111 @@
   }
 
   /**
+   * 明るさ・コントラスト・彩度を調整する（縮小した後・減色の前にかける想定）。
+   * adj: { brightness, contrast, saturation } いずれも -100〜100。0 なら変化なし。
+   *   brightness: 全体に足す量（100 で +255）
+   *   contrast:   128 を中心に広げる・狭める（-100 で灰色一色）
+   *   saturation: 明るさ（輝度）からの離れ具合を (1 + s/100) 倍する（-100 で白黒）
+   * すべて 0 のときは入力をそのまま返す（コピーしない）。それ以外は新しい画像を返す。
+   */
+  function adjust(img, adj) {
+    adj = adj || {};
+    var br = clampNum(adj.brightness, -100, 100);
+    var ct = clampNum(adj.contrast, -100, 100);
+    var st = clampNum(adj.saturation, -100, 100);
+    if (br === 0 && ct === 0 && st === 0) return img;
+    var add = br * 2.55;
+    var c255 = ct * 2.55;
+    var f = (259 * (c255 + 255)) / (255 * (259 - c255)); // よく使われるコントラストの式
+    var m = 1 + st / 100;
+    var src = img.data, n = img.width * img.height;
+    var out = new Uint8ClampedArray(src.length);
+    for (var i = 0; i < n; i++) {
+      var o = i * 4;
+      var r = f * (src[o] + add - 128) + 128;
+      var g = f * (src[o + 1] + add - 128) + 128;
+      var b = f * (src[o + 2] + add - 128) + 128;
+      if (m !== 1) {
+        var l = 0.299 * r + 0.587 * g + 0.114 * b;
+        r = l + (r - l) * m; g = l + (g - l) * m; b = l + (b - l) * m;
+      }
+      out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = src[o + 3];
+    }
+    return { width: img.width, height: img.height, data: out };
+  }
+
+  // 数値でなければ 0、範囲外なら端に寄せる
+  function clampNum(v, lo, hi) {
+    v = Number(v);
+    if (!isFinite(v)) return 0;
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  /**
+   * 切り抜く範囲を画像の中に収める（整数にし、幅・高さは 1 以上）。
+   * rect: { x, y, w, h }。画像からはみ出す分は縮めずに位置をずらし、それでも入らなければ縮める。
+   */
+  function clampRect(rect, imgW, imgH) {
+    var w = Math.max(1, Math.min(Math.round(Number(rect.w) || 0), imgW));
+    var h = Math.max(1, Math.min(Math.round(Number(rect.h) || 0), imgH));
+    var x = Math.max(0, Math.min(Math.round(Number(rect.x) || 0), imgW - w));
+    var y = Math.max(0, Math.min(Math.round(Number(rect.y) || 0), imgH - h));
+    return { x: x, y: y, w: w, h: h };
+  }
+
+  /**
+   * ドラッグの始点 (ax, ay) と終点 (bx, by) から切り抜く範囲を作る。
+   * ratio（幅 / 高さ）を指定すると、その比率に合わせる（大きく動かした方向を優先）。
+   * 画像の外に出た分は、始点を固定したまま比率を保って縮める。
+   */
+  function rectFromDrag(ax, ay, bx, by, imgW, imgH, ratio) {
+    ax = Math.max(0, Math.min(ax, imgW)); ay = Math.max(0, Math.min(ay, imgH));
+    bx = Math.max(0, Math.min(bx, imgW)); by = Math.max(0, Math.min(by, imgH));
+    var sx = bx >= ax ? 1 : -1, sy = by >= ay ? 1 : -1;
+    var w = Math.abs(bx - ax), h = Math.abs(by - ay);
+    if (ratio > 0) {
+      if (w / ratio >= h) h = w / ratio; else w = h * ratio;
+      // 始点から画像の端までの余裕に収める
+      var roomW = sx > 0 ? imgW - ax : ax, roomH = sy > 0 ? imgH - ay : ay;
+      var k = Math.min(1, roomW / (w || 1), roomH / (h || 1));
+      w *= k; h *= k;
+    }
+    var x = sx > 0 ? ax : ax - w, y = sy > 0 ? ay : ay - h;
+    return clampRect({ x: x, y: y, w: w, h: h }, imgW, imgH);
+  }
+
+  /**
+   * 範囲 rect の中に収まる、比率 ratio（幅 / 高さ）の一番大きい範囲を、中心をそろえて返す。
+   * rect を省略すると画像全体を使う。
+   */
+  function fitRatio(rect, ratio, imgW, imgH) {
+    rect = rect || { x: 0, y: 0, w: imgW, h: imgH };
+    var w = rect.w, h = rect.h;
+    if (w / h > ratio) w = h * ratio; else h = w / ratio;
+    var cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+    return clampRect({ x: cx - w / 2, y: cy - h / 2, w: w, h: h }, imgW, imgH);
+  }
+
+  /** 画像の一部を切り抜いて新しい画像を返す。rect は clampRect で画像の中に収めてから使う。 */
+  function crop(img, rect) {
+    var r = clampRect(rect, img.width, img.height);
+    var out = new Uint8ClampedArray(r.w * r.h * 4);
+    for (var y = 0; y < r.h; y++) {
+      var from = ((r.y + y) * img.width + r.x) * 4;
+      out.set(img.data.subarray(from, from + r.w * 4), y * r.w * 4);
+    }
+    return { width: r.w, height: r.h, data: out };
+  }
+
+  /**
    * まとめて変換する。
-   * options: { dots, paletteId ('auto' か PALETTES のキー), colors, dither }
-   * 戻り値: { image, palette, small }
+   * options: { dots, paletteId ('auto' か PALETTES のキー), colors, dither,
+   *            crop（省略可。{ x, y, w, h }）, adjust（省略可。{ brightness, contrast, saturation }） }
+   * 戻り値: { image, palette, small }（small は調整をかけた後の縮小画像）
    */
   function convert(src, options) {
-    var small = downscale(src, options.dots);
+    if (options.crop) src = crop(src, options.crop);
+    var small = adjust(downscale(src, options.dots), options.adjust);
     var palette = options.paletteId === 'auto'
       ? kmeans(small, options.colors)
       : getPalette(options.paletteId);
@@ -329,6 +428,11 @@
     downscale: downscale,
     kmeans: kmeans,
     quantize: quantize,
+    adjust: adjust,
+    clampRect: clampRect,
+    rectFromDrag: rectFromDrag,
+    fitRatio: fitRatio,
+    crop: crop,
     convert: convert
   };
 });

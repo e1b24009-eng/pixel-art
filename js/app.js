@@ -16,14 +16,25 @@
     palette: $('palette'), colors: $('colors'), colorsOut: $('colorsOut'), colorsField: $('colorsField'),
     swatches: $('swatches'), scale: $('scale'), download: $('download'), saveInfo: $('saveInfo'),
     original: $('original'), result: $('result'), info: $('info'), message: $('message'), panes: $('panes'),
-    viewToggle: $('viewToggle')
+    viewToggle: $('viewToggle'),
+    brightness: $('brightness'), contrast: $('contrast'), saturation: $('saturation'),
+    brightnessOut: $('brightnessOut'), contrastOut: $('contrastOut'), saturationOut: $('saturationOut'),
+    adjustReset: $('adjustReset'),
+    cropField: $('cropField'), cropRatio: $('cropRatio'), cropReset: $('cropReset'),
+    cropX: $('cropX'), cropY: $('cropY'), cropW: $('cropW'), cropH: $('cropH')
   };
 
   // 状態とキャッシュ（ディザだけ変えたときに k-means をやり直さないため）
-  var source = null;       // 読み込んだ画像の ImageData
-  var cache = { smallKey: null, small: null, paletteKey: null, palette: null };
+  var source = null;       // 読み込んだ画像の ImageData（長辺 MAX_SOURCE まで縮めたもの）
+  var sourceScale = 1;     // source の px ÷ 元の画像の px（数値入力を元の画像の px で見せるため）
+  var cropRect = null;     // 切り抜く範囲（source の px）。null なら全体
+  var cache = emptyCache();
   var lastResult = null;   // 最後に変換した結果 { width, height, data }
   var timer = null;
+
+  function emptyCache() {
+    return { cropKey: null, cropped: null, smallKey: null, small: null, adjKey: null, adjusted: null, paletteKey: null, palette: null };
+  }
 
   // ---- パレットの選択肢を作る ----
   Object.keys(PA.PALETTES).forEach(function (id) {
@@ -65,12 +76,148 @@
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(drawable, 0, 0, cw, ch);
     source = ctx.getImageData(0, 0, cw, ch);
-    cache = { smallKey: null, small: null, paletteKey: null, palette: null };
+    sourceScale = cw / w;
+    cache = emptyCache();
+    // 新しい画像では切り抜きを解除する（比率が選ばれていれば中央をその比率で切り抜く）
+    var ratio = parseFloat(els.cropRatio.value);
+    cropRect = ratio > 0 ? PA.fitRatio(null, ratio, cw, ch) : null;
     // 画像を読み込むまではプレビュー欄を出さない（空の枠を見せないため）
     els.panes.hidden = false;
     els.viewToggle.hidden = false;
+    els.cropField.hidden = false;
     showMessage('');
+    drawOriginal();
+    updateCropInputs();
     render();
+  }
+
+  // ---- 切り抜き ----
+  // 元の画像を描き、切り抜く範囲の外を暗くして枠を描く
+  function drawOriginal() {
+    if (!source) return;
+    var ctx = els.original.getContext('2d');
+    ctx.putImageData(source, 0, 0);
+    if (!cropRect) return;
+    var r = cropRect, W = source.width, H = source.height;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(0, 0, W, r.y);
+    ctx.fillRect(0, r.y + r.h, W, H - r.y - r.h);
+    ctx.fillRect(0, r.y, r.x, r.h);
+    ctx.fillRect(r.x + r.w, r.y, W - r.x - r.w, r.h);
+    // 枠は表示の大きさにかかわらず同じくらいの太さに見えるよう、表示倍率から線の太さを決める
+    var shown = els.original.getBoundingClientRect().width || W;
+    var lw = Math.max(1, W / shown * 2);
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = '#ffffff';
+    ctx.strokeRect(r.x + lw / 2, r.y + lw / 2, r.w - lw, r.h - lw);
+    ctx.setLineDash([lw * 3, lw * 3]);
+    ctx.strokeStyle = '#000000';
+    ctx.strokeRect(r.x + lw / 2, r.y + lw / 2, r.w - lw, r.h - lw);
+    ctx.setLineDash([]);
+  }
+
+  // 画面上の座標 → source の px（canvas は object-fit: contain なので余白を考える）
+  function toImagePoint(e) {
+    var b = els.original.getBoundingClientRect();
+    var W = source.width, H = source.height;
+    var s = Math.min(b.width / W, b.height / H);
+    var ox = (b.width - W * s) / 2, oy = (b.height - H * s) / 2;
+    return { x: (e.clientX - b.left - ox) / s, y: (e.clientY - b.top - oy) / s, scale: s };
+  }
+
+  var drag = null; // { mode: 'new' | 'move', ax, ay, start, moved }
+
+  function onPointerDown(e) {
+    if (!source || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    var p = toImagePoint(e);
+    var r = cropRect;
+    var inside = r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+    drag = { mode: inside ? 'move' : 'new', ax: p.x, ay: p.y, start: r, moved: false, scale: p.scale };
+    // 画像の外まで動かしても追えるようにする（取れない環境でも動作は続ける）
+    try { els.original.setPointerCapture(e.pointerId); } catch (err) { /* 何もしない */ }
+    e.preventDefault();
+  }
+
+  function onPointerMove(e) {
+    if (!source) return;
+    var p = toImagePoint(e);
+    if (!drag) {
+      // 範囲の中では「移動」のカーソルにする
+      var r = cropRect;
+      var inside = r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+      els.original.style.cursor = inside ? 'move' : '';
+      return;
+    }
+    // 少し動かしただけ（タップ・クリック）では切り抜かない
+    if (!drag.moved && Math.hypot(p.x - drag.ax, p.y - drag.ay) * drag.scale < 4) return;
+    drag.moved = true;
+    var W = source.width, H = source.height;
+    if (drag.mode === 'move') {
+      var s = drag.start;
+      cropRect = PA.clampRect({ x: s.x + p.x - drag.ax, y: s.y + p.y - drag.ay, w: s.w, h: s.h }, W, H);
+    } else {
+      cropRect = PA.rectFromDrag(drag.ax, drag.ay, p.x, p.y, W, H, parseFloat(els.cropRatio.value));
+    }
+    drawOriginal();
+    updateCropInputs();
+    schedule();
+  }
+
+  function onPointerUp() {
+    if (!drag) return;
+    // 小さすぎる範囲（2 px 未満）は切り抜きにしない
+    if (drag.mode === 'new' && drag.moved && cropRect && (cropRect.w < 2 || cropRect.h < 2)) {
+      cropRect = drag.start;
+      drawOriginal(); updateCropInputs(); schedule();
+    }
+    drag = null;
+  }
+
+  function setCrop(rect) {
+    cropRect = rect;
+    drawOriginal();
+    updateCropInputs();
+    schedule();
+  }
+
+  // 数値の欄を、いまの範囲（元の画像の px）に合わせる
+  function updateCropInputs() {
+    var r = cropRect || (source ? { x: 0, y: 0, w: source.width, h: source.height } : null);
+    var fields = [els.cropX, els.cropY, els.cropW, els.cropH];
+    if (!r) { fields.forEach(function (f) { f.value = ''; }); return; }
+    var ow = Math.round(source.width / sourceScale), oh = Math.round(source.height / sourceScale);
+    els.cropX.value = Math.round(r.x / sourceScale);
+    els.cropY.value = Math.round(r.y / sourceScale);
+    els.cropW.value = Math.round(r.w / sourceScale);
+    els.cropH.value = Math.round(r.h / sourceScale);
+    els.cropX.max = ow - 1; els.cropW.max = ow;
+    els.cropY.max = oh - 1; els.cropH.max = oh;
+    els.cropReset.disabled = !cropRect;
+    els.original.setAttribute('aria-label', cropRect
+      ? '読み込んだ元の画像（左 ' + els.cropX.value + '・上 ' + els.cropY.value + ' から 幅 ' + els.cropW.value + '×高さ ' + els.cropH.value + ' px を切り抜き中）'
+      : '読み込んだ元の画像');
+  }
+
+  // 数値の欄が変わったとき（changed: どの欄か。比率が決まっていれば、もう一方の辺を合わせる）
+  function onCropInput(changed) {
+    if (!source) return;
+    var v = function (el) { var n = parseFloat(el.value); return isFinite(n) ? n * sourceScale : 0; };
+    var r = { x: v(els.cropX), y: v(els.cropY), w: v(els.cropW), h: v(els.cropH) };
+    var ratio = parseFloat(els.cropRatio.value);
+    if (ratio > 0) {
+      if (changed === els.cropH) r.w = r.h * ratio; else r.h = r.w / ratio;
+      // 画像に入りきらなければ比率を保って縮める
+      var k = Math.min(1, source.width / r.w, source.height / r.h);
+      r.w *= k; r.h *= k;
+    }
+    var c = PA.clampRect(r, source.width, source.height);
+    setCrop(c.w === source.width && c.h === source.height ? null : c);
+  }
+
+  function onRatioChange() {
+    if (!source) return;
+    var ratio = parseFloat(els.cropRatio.value);
+    if (ratio > 0) setCrop(PA.fitRatio(cropRect, ratio, source.width, source.height));
   }
 
   // サンプル画像（夕焼けと山）をその場で描く
@@ -104,7 +251,12 @@
       dots: parseInt(els.dots.value, 10),
       colors: parseInt(els.colors.value, 10),
       paletteId: els.palette.value,
-      dither: checked ? checked.value : 'none'
+      dither: checked ? checked.value : 'none',
+      adjust: {
+        brightness: parseInt(els.brightness.value, 10),
+        contrast: parseInt(els.contrast.value, 10),
+        saturation: parseInt(els.saturation.value, 10)
+      }
     };
   }
 
@@ -114,21 +266,33 @@
     var t0 = performance.now();
     var o = currentOptions();
 
-    // 1. 縮小（ドット数が変わったときだけ）
-    var smallKey = String(o.dots);
-    if (cache.smallKey !== smallKey) {
-      cache.small = PA.downscale(source, o.dots);
-      cache.smallKey = smallKey;
-      cache.paletteKey = null;
+    // 0. 切り抜き（範囲が変わったときだけ）
+    var cropKey = cropRect ? [cropRect.x, cropRect.y, cropRect.w, cropRect.h].join(',') : 'all';
+    if (cache.cropKey !== cropKey) {
+      cache.cropped = cropRect ? PA.crop(source, cropRect) : source;
+      cache.cropKey = cropKey;
     }
-    // 2. パレット（自動なら k-means。ドット数・色数・パレットが変わったときだけ）
-    var paletteKey = o.paletteId === 'auto' ? 'auto:' + o.colors : o.paletteId;
+    // 1. 縮小（切り抜き・ドット数が変わったときだけ）
+    var smallKey = cropKey + '|' + o.dots;
+    if (cache.smallKey !== smallKey) {
+      cache.small = PA.downscale(cache.cropped, o.dots);
+      cache.smallKey = smallKey;
+    }
+    // 2. 明るさ・コントラスト・彩度（縮小した小さい画像にかけるので軽い）
+    var a = o.adjust;
+    var adjKey = smallKey + '|' + a.brightness + ',' + a.contrast + ',' + a.saturation;
+    if (cache.adjKey !== adjKey) {
+      cache.adjusted = PA.adjust(cache.small, a);
+      cache.adjKey = adjKey;
+    }
+    // 3. パレット（自動なら k-means。画像・色数・パレットが変わったときだけ）
+    var paletteKey = o.paletteId === 'auto' ? adjKey + '|auto:' + o.colors : o.paletteId;
     if (cache.paletteKey !== paletteKey) {
-      cache.palette = o.paletteId === 'auto' ? PA.kmeans(cache.small, o.colors) : PA.getPalette(o.paletteId);
+      cache.palette = o.paletteId === 'auto' ? PA.kmeans(cache.adjusted, o.colors) : PA.getPalette(o.paletteId);
       cache.paletteKey = paletteKey;
     }
-    // 3. 色を置き換える（ディザ）
-    var out = PA.quantize(cache.small, cache.palette, o.dither);
+    // 4. 色を置き換える（ディザ）
+    var out = PA.quantize(cache.adjusted, cache.palette, o.dither);
     lastResult = out;
 
     els.result.width = out.width;
@@ -152,6 +316,13 @@
   function updateLabels() {
     els.dotsOut.textContent = els.dots.value;
     els.colorsOut.textContent = els.colors.value;
+    var adjNonZero = false;
+    [['brightness', 'brightnessOut'], ['contrast', 'contrastOut'], ['saturation', 'saturationOut']].forEach(function (p) {
+      var n = parseInt(els[p[0]].value, 10);
+      els[p[1]].textContent = n > 0 ? '+' + n : String(n);
+      if (n !== 0) adjNonZero = true;
+    });
+    els.adjustReset.disabled = !adjNonZero;
     var auto = els.palette.value === 'auto';
     els.colors.disabled = !auto;
     els.colorsField.classList.toggle('disabled', !auto);
@@ -223,6 +394,26 @@
   Array.prototype.forEach.call(document.querySelectorAll('input[name="dither"]'), function (r) {
     r.addEventListener('change', schedule);
   });
+  [els.brightness, els.contrast, els.saturation].forEach(function (s) { s.addEventListener('input', schedule); });
+  els.adjustReset.addEventListener('click', function () {
+    els.brightness.value = 0; els.contrast.value = 0; els.saturation.value = 0;
+    schedule();
+  });
+  // 切り抜き（マウス・タッチ・ペンは Pointer Events でまとめて扱う）
+  els.original.addEventListener('pointerdown', onPointerDown);
+  els.original.addEventListener('pointermove', onPointerMove);
+  els.original.addEventListener('pointerup', onPointerUp);
+  els.original.addEventListener('pointercancel', onPointerUp);
+  [els.cropX, els.cropY, els.cropW, els.cropH].forEach(function (f) {
+    f.addEventListener('change', function () { onCropInput(f); });
+  });
+  els.cropRatio.addEventListener('change', onRatioChange);
+  els.cropReset.addEventListener('click', function () {
+    els.cropRatio.value = '0';
+    setCrop(null);
+  });
+  // 表示の大きさが変わったら枠の太さを描き直す
+  window.addEventListener('resize', function () { if (cropRect) drawOriginal(); });
   els.scale.addEventListener('change', updateSaveInfo);
   els.download.addEventListener('click', download);
 
@@ -253,6 +444,7 @@
         x.setAttribute('aria-pressed', String(x === b));
       });
       els.panes.className = 'panes ' + b.getAttribute('data-view');
+      if (cropRect) drawOriginal();
     });
   });
 

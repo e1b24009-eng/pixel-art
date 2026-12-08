@@ -99,7 +99,7 @@ button, select, input, label { touch-action: manipulation; }
 }
 .button.secondary { background: transparent; color: var(--accent); }
 .button:hover:not(:disabled) { background: #245a3f; border-color: #245a3f; }
-.button.secondary:hover { background: #e6f1ea; color: var(--accent); }
+.button.secondary:hover:not(:disabled) { background: #e6f1ea; color: var(--accent); }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .field { margin: 0 0 16px; border: 0; padding: 0; }
@@ -108,6 +108,22 @@ button, select, input, label { touch-action: manipulation; }
 .field input[type="range"] { width: 100%; }
 .field select { width: 100%; padding: 6px; font: inherit; border-radius: 6px; border: 1px solid var(--line); background-color: var(--panel); color: var(--ink); }
 .radio { font-weight: 400 !important; display: block; }
+.field label.sub { font-weight: 400; margin: 6px 0 0; }
+
+/* 小さめのボタン（元に戻す・切り抜きを解除） */
+.button.small { padding: 4px 10px; font-size: 0.85rem; margin-top: 8px; }
+
+/* 切り抜き */
+.crop-field[hidden] { display: none; }
+.crop-field .note { margin: 0 0 4px; }
+.crop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: 8px; }
+.crop-grid label { font-weight: 400 !important; font-size: 0.85rem; margin: 0 !important; }
+.crop-grid input {
+  display: block; width: 100%; padding: 4px 6px; font: inherit;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink);
+}
+/* 元の画像の上でドラッグして範囲を選ぶ（タッチでドラッグしてもページがスクロールしないようにする） */
+.croppable { cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
 
 .save-row { display: flex; gap: 8px; }
 .save-row select { width: auto; flex: 0 0 auto; }

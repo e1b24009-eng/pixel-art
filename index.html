@@ -26,10 +26,42 @@
         <button id="sample" type="button" class="button secondary">サンプル画像で試す</button>
       </div>
 
+      <fieldset class="field crop-field" id="cropField" hidden>
+        <legend>切り抜き</legend>
+        <p class="note" id="cropHelp">元の画像の上をドラッグすると、その範囲だけを変換します。数値でも指定できます（元の画像の px）。</p>
+        <label for="cropRatio" class="sub">比率</label>
+        <select id="cropRatio">
+          <option value="0">自由</option>
+          <option value="1">1:1（正方形）</option>
+          <option value="1.3333333333">4:3（横長）</option>
+          <option value="0.75">3:4（縦長）</option>
+          <option value="1.7777777778">16:9（横長）</option>
+          <option value="0.5625">9:16（縦長）</option>
+        </select>
+        <div class="crop-grid">
+          <label for="cropX">左<input id="cropX" name="cropX" type="number" inputmode="numeric" min="0" step="1" autocomplete="off" class="num"></label>
+          <label for="cropY">上<input id="cropY" name="cropY" type="number" inputmode="numeric" min="0" step="1" autocomplete="off" class="num"></label>
+          <label for="cropW">幅<input id="cropW" name="cropW" type="number" inputmode="numeric" min="1" step="1" autocomplete="off" class="num"></label>
+          <label for="cropH">高さ<input id="cropH" name="cropH" type="number" inputmode="numeric" min="1" step="1" autocomplete="off" class="num"></label>
+        </div>
+        <button id="cropReset" type="button" class="button secondary small" disabled>切り抜きを解除</button>
+      </fieldset>
+
       <div class="field">
         <label for="dots">ドットの細かさ（横のドット数）: <output id="dotsOut" class="num">64</output></label>
         <input id="dots" type="range" min="16" max="256" step="1" value="64">
       </div>
+
+      <fieldset class="field">
+        <legend>色の調整（減色の前にかけます）</legend>
+        <label for="brightness" class="sub">明るさ: <output id="brightnessOut" class="num">0</output></label>
+        <input id="brightness" name="brightness" type="range" min="-100" max="100" step="1" value="0">
+        <label for="contrast" class="sub">コントラスト: <output id="contrastOut" class="num">0</output></label>
+        <input id="contrast" name="contrast" type="range" min="-100" max="100" step="1" value="0">
+        <label for="saturation" class="sub">彩度: <output id="saturationOut" class="num">0</output></label>
+        <input id="saturation" name="saturation" type="range" min="-100" max="100" step="1" value="0">
+        <button id="adjustReset" type="button" class="button secondary small" disabled>元に戻す</button>
+      </fieldset>
 
       <div class="field">
         <label for="palette">パレット</label>
@@ -79,8 +111,8 @@
       </div>
       <div id="panes" class="panes both" hidden>
         <figure class="pane" id="originalPane">
-          <figcaption>元の画像</figcaption>
-          <div class="frame"><canvas id="original" width="1" height="1" role="img" aria-label="読み込んだ元の画像"></canvas></div>
+          <figcaption>元の画像 <span class="note">（ドラッグで切り抜き）</span></figcaption>
+          <div class="frame"><canvas id="original" class="croppable" width="1" height="1" role="img" aria-label="読み込んだ元の画像" aria-describedby="cropHelp"></canvas></div>
         </figure>
         <figure class="pane">
           <figcaption>ドット絵 <span id="info" class="note num"></span></figcaption>
