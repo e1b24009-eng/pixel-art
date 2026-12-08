@@ -1,0 +1,15 @@
+# OS・エディタが作るファイル
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+
+# 動作確認で保存した画像など
+*.log
+pixel-art-*.png
+
+# 秘密情報（このプロジェクトでは使わないが念のため）
+.env
+.env.*

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f1ea">
+  <meta name="color-scheme" content="light">
+  <title>ドット絵メーカー｜写真をドット絵に変換</title>
+  <meta name="description" content="写真をブラウザの中だけでドット絵に変換します。画像はどこにも送信されません。">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header">
+    <h1>ドット絵メーカー</h1>
+    <p class="lead">写真をドット絵に変換します。画像はこのブラウザの中だけで処理され、どこにも送信されません。</p>
+  </header>
+
+  <main class="layout" id="main" tabindex="-1">
+    <section class="controls" aria-label="設定">
+      <div id="dropzone" class="dropzone">
+        <p><strong>画像をここにドラッグ＆ドロップ</strong></p>
+        <p>または</p>
+        <button id="pick" type="button" class="button">画像を選ぶ</button>
+        <input id="file" type="file" accept="image/*" hidden>
+        <button id="sample" type="button" class="button secondary">サンプル画像で試す</button>
+      </div>
+
+      <div class="field">
+        <label for="dots">ドットの細かさ（横のドット数）: <output id="dotsOut" class="num">64</output></label>
+        <input id="dots" type="range" min="16" max="256" step="1" value="64">
+      </div>
+
+      <div class="field">
+        <label for="palette">パレット</label>
+        <select id="palette">
+          <option value="auto">自動（k-means で色を選ぶ）</option>
+        </select>
+      </div>
+
+      <div class="field" id="colorsField">
+        <label for="colors">色数: <output id="colorsOut" class="num">8</output></label>
+        <input id="colors" type="range" min="2" max="32" step="1" value="8">
+      </div>
+
+      <fieldset class="field">
+        <legend>ディザリング</legend>
+        <label class="radio"><input type="radio" name="dither" value="none" checked> なし</label>
+        <label class="radio"><input type="radio" name="dither" value="floyd"> <span translate="no">Floyd–Steinberg</span>（誤差拡散）</label>
+        <label class="radio"><input type="radio" name="dither" value="bayer"> <span translate="no">Bayer</span>（順序ディザ）</label>
+      </fieldset>
+
+      <div class="field">
+        <span class="label">使われている色</span>
+        <div id="swatches" class="swatches" role="list" aria-label="使われている色の一覧"></div>
+      </div>
+
+      <div class="field save">
+        <label for="scale">保存するときの倍率</label>
+        <div class="save-row">
+          <select id="scale">
+            <option value="1">×1</option>
+            <option value="2">×2</option>
+            <option value="4">×4</option>
+            <option value="8" selected>×8</option>
+            <option value="16">×16</option>
+            <option value="32">×32</option>
+          </select>
+          <button id="download" type="button" class="button" disabled>PNG で保存</button>
+        </div>
+        <p id="saveInfo" class="note num"></p>
+      </div>
+    </section>
+
+    <section class="preview" aria-label="プレビュー">
+      <div class="view-toggle" id="viewToggle" hidden role="group" aria-label="表示の切り替え">
+        <button type="button" data-view="both" class="active" aria-pressed="true">並べて比較</button>
+        <button type="button" data-view="result" aria-pressed="false">結果だけ</button>
+      </div>
+      <div id="panes" class="panes both" hidden>
+        <figure class="pane" id="originalPane">
+          <figcaption>元の画像</figcaption>
+          <div class="frame"><canvas id="original" width="1" height="1" role="img" aria-label="読み込んだ元の画像"></canvas></div>
+        </figure>
+        <figure class="pane">
+          <figcaption>ドット絵 <span id="info" class="note num"></span></figcaption>
+          <div class="frame"><canvas id="result" class="pixelated" width="1" height="1" role="img" aria-label="変換したドット絵"></canvas></div>
+        </figure>
+      </div>
+      <p id="message" class="message" role="status">画像を選ぶか、「サンプル画像で試す」を押してください。</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>画像はサーバーに送信されません（外部のサービス・フォント・解析ツールも使っていません）。</p>
+  </footer>
+
+  <script src="js/pixel.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
